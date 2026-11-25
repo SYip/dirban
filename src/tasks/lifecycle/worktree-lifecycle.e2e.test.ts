@@ -7,6 +7,7 @@ import { discoverBoard } from "../../board/discovery.ts"
 import { DEFAULT_CONFIG } from "../../config/config.ts"
 import type { DirbanConfig } from "../../config/types.ts"
 import { blockTask } from "../planning/block.ts"
+import { doneTask } from "./done.ts"
 import { resumeTask } from "./resume.ts"
 import { startTask } from "./start.ts"
 
@@ -178,5 +179,32 @@ describe("Phase 5: Worktree Lifecycle E2E Tests", () => {
     const resNone = resumeTask(b4.value, noneConfig, "26-002", { cwd: repoDir, force: true })
     expect(resNone.isOk()).toBe(true)
     expect(fs.existsSync(path.join(repoDir, "docs/tasks/02-doing/26-002-none-task.md"))).toBe(true)
+  })
+
+  test("Vector 5: doneTask from main repo merges active worktree branch and removes worktree", () => {
+    const { repoDir } = setupGitRepo()
+    const wtConfig: DirbanConfig = { ...DEFAULT_CONFIG, branchStrategy: "worktree" }
+    const b1 = discoverBoard(wtConfig, repoDir)
+    if (b1.isErr()) return
+
+    const startRes = startTask(b1.value, wtConfig, "26-001", { cwd: repoDir })
+    expect(startRes.isOk()).toBe(true)
+    if (startRes.isErr() || !startRes.value.worktreePath) return
+    const wtPath = startRes.value.worktreePath
+
+    fs.writeFileSync(path.join(wtPath, "feature.ts"), "export const x = 1\n", "utf-8")
+    runGit(wtPath, ["add", "feature.ts"])
+    runGit(wtPath, ["commit", "-m", "feat: add feature"])
+
+    const b2 = discoverBoard(wtConfig, repoDir)
+    if (b2.isErr()) return
+    const doneRes = doneTask(b2.value, wtConfig, "26-001", { cwd: repoDir })
+    expect(doneRes.isOk()).toBe(true)
+    if (doneRes.isOk()) {
+      expect(doneRes.value.gitSkipped).toBe(false)
+      expect(doneRes.value.worktreeRemoved).toBe(true)
+    }
+    expect(fs.existsSync(wtPath)).toBe(false)
+    expect(fs.existsSync(path.join(repoDir, "feature.ts"))).toBe(true)
   })
 })

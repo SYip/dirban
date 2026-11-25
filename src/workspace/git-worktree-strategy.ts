@@ -99,21 +99,17 @@ export class GitWorktreeStrategy implements WorkspaceLifecycleStrategy {
     options?: WorkspaceDoneOptions,
   ): Result<WorkspaceDoneResult, WorkspaceDoneError> {
     const effectiveId = getEffectiveTaskId(task)
-    const detectedId = ctx.vcs.extractTaskId(ctx.vcsCtx.currentBranch, ctx.cwd)
-    const isTaskBranchOrWorktree =
-      detectedId != null
-      && effectiveId !== ""
-      && (detectedId === effectiveId || effectiveId.endsWith(detectedId))
-
-    if (!isTaskBranchOrWorktree || ctx.vcsCtx.currentBranch == null) {
+    const target = this.resolveWorktreeTarget(ctx, effectiveId)
+    if (target == null) {
       return ok({
         gitSkipped: true,
         message: "Not currently on task branch or worktree; skipped git merge.",
       })
     }
 
+    const { isWorktree, worktreeCwd, taskBranch } = target
+
     const baseBranch = options?.baseBranch ?? DEFAULT_BASE_BRANCH
-    const taskBranch = ctx.vcsCtx.currentBranch
 
     if (taskBranch === baseBranch) {
       return ok({
@@ -140,8 +136,8 @@ export class GitWorktreeStrategy implements WorkspaceLifecycleStrategy {
     const mergeResult = ctx.vcs.autoMergeAndCleanup({
       taskBranch,
       baseBranch,
-      isWorktree: ctx.vcsCtx.isWorktree ?? false,
-      cwd: ctx.cwd,
+      isWorktree,
+      cwd: worktreeCwd,
       commitMessage,
       mergeStrategy: options?.mergeStrategy ?? ctx.config.mergeStrategy,
     })
@@ -159,5 +155,40 @@ export class GitWorktreeStrategy implements WorkspaceLifecycleStrategy {
       worktreeRemoved: mergeResult.value.worktreeRemoved,
       gitSkipped: false,
     })
+  }
+
+  private resolveWorktreeTarget(
+    ctx: WorkspaceLifecycleContext,
+    effectiveId: string,
+  ): { isWorktree: boolean; worktreeCwd: string; taskBranch: string } | undefined {
+    const detectedId = ctx.vcs.extractTaskId(ctx.vcsCtx.currentBranch, ctx.cwd)
+    const isTaskBranchOrWorktree =
+      ctx.vcsCtx.isWorktree
+      || (detectedId != null
+        && effectiveId !== ""
+        && (detectedId === effectiveId || effectiveId.endsWith(detectedId)))
+
+    if (isTaskBranchOrWorktree && ctx.vcsCtx.currentBranch != null) {
+      return {
+        isWorktree: ctx.vcsCtx.isWorktree ?? false,
+        worktreeCwd: ctx.cwd,
+        taskBranch: ctx.vcsCtx.currentBranch,
+      }
+    }
+
+    if (effectiveId === "") return undefined
+
+    const wtRes = ctx.vcs.resolveWorktreePath(effectiveId, ctx.cwd)
+    if (wtRes.isErr()) return undefined
+
+    const listRes = ctx.vcs.listWorktrees(ctx.cwd)
+    const entry = listRes.isOk() ? listRes.value.find((e) => e.path === wtRes.value) : undefined
+    if (entry?.branchRef == null) return undefined
+
+    return {
+      isWorktree: true,
+      worktreeCwd: wtRes.value,
+      taskBranch: entry.branchRef,
+    }
   }
 }
