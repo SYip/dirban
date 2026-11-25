@@ -67,13 +67,6 @@ export class GitVcsProvider implements VersionControlProvider {
       })
       const branchName = branchResult.status === 0 ? branchResult.stdout.trim() : undefined
 
-      const rootResult = spawnSync("git", ["rev-parse", "--show-toplevel"], {
-        cwd,
-        encoding: "utf-8",
-        stdio: ["pipe", "pipe", "pipe"],
-      })
-      const repoRoot = rootResult.status === 0 ? rootResult.stdout.trim() : undefined
-
       const gitDirResult = spawnSync("git", ["rev-parse", "--git-dir"], {
         cwd,
         encoding: "utf-8",
@@ -82,6 +75,28 @@ export class GitVcsProvider implements VersionControlProvider {
       const gitDir = gitDirResult.status === 0 ? gitDirResult.stdout.trim() : ""
       const isWorktree =
         gitDir.includes("/.git/worktrees/") || gitDir.includes("\\.git\\worktrees\\")
+
+      let repoRoot: string | undefined
+      if (isWorktree) {
+        const commonDirResult = spawnSync("git", ["rev-parse", "--git-common-dir"], {
+          cwd,
+          encoding: "utf-8",
+          stdio: ["pipe", "pipe", "pipe"],
+        })
+        const commonDir = commonDirResult.status === 0 ? commonDirResult.stdout.trim() : ""
+        if (commonDir !== "") {
+          repoRoot = path.dirname(path.resolve(cwd, commonDir))
+        }
+      }
+
+      if (repoRoot == null) {
+        const rootResult = spawnSync("git", ["rev-parse", "--show-toplevel"], {
+          cwd,
+          encoding: "utf-8",
+          stdio: ["pipe", "pipe", "pipe"],
+        })
+        repoRoot = rootResult.status === 0 ? rootResult.stdout.trim() : undefined
+      }
 
       return {
         isAvailable: true,
